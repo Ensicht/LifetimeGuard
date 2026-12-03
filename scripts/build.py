@@ -86,14 +86,12 @@ class Build:
         for relative in ["src/buffer.c", "src/hde/hde32.c", "src/hde/hde64.c", "src/hook.c", "src/trampoline.c"]:
             objects.append(self.c_object(self.mh / relative, relative.replace("/", "_").replace(".c", ".o"), mh_flags))
         native = [self.cxx, "-std=c++23", *self.common, "-fms-extensions", "-shared"]
-        companion = []
-        if "BoneSystem/Bridge.cpp" in self.sources:
-            companion = ["-DLG_BONE_SYSTEM_COMPANION", self.src / "BoneSystem/Bridge.cpp", "-lbcrypt"]
-        self.run([*native, self.src / "DStorageFileLifetimeGuard.cpp", *objects, *companion,
+        # Standalone LifetimeGuard owns resource protection independently of the skeleton backend.
+        self.run([*native, self.src / "DStorageFileLifetimeGuard.cpp", *objects,
                   "-o", self.out / DLL_NAME], "compile_dll")
         binaries = [DLL_NAME]
         if "WmpProvider.cpp" in self.sources:
-            self.run([*native, self.src / "WmpProvider.cpp", *objects, *companion,
+            self.run([*native, self.src / "WmpProvider.cpp", *objects,
                       "-o", self.out / WMP_DLL_NAME], "compile_wmp_dll")
             binaries.append(WMP_DLL_NAME)
         if self.args.test:

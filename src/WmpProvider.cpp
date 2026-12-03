@@ -370,9 +370,6 @@ reframework_plugin_required_version(REFrameworkPluginVersion *v) {
 }
 extern "C" __declspec(dllexport) bool
 reframework_plugin_initialize(const REFrameworkPluginInitializeParam *p) {
-#ifdef LG_BONE_SYSTEM_COMPANION
-    lifetimeguard::bonesystem::bind(p);
-#endif
     static_cast<void>(
         &install_status_ui); // Retained core helper, deliberately never registered in WMP.
     std::lock_guard<std::mutex> lock(wmp_lg::mutex);
@@ -398,11 +395,3 @@ extern "C" __declspec(dllexport) int wmp_lifetimeguard_snapshot(lua_State *) {
 BOOL WINAPI DllMain(HINSTANCE module, DWORD why, LPVOID reserved) {
     return core_dll_main(module, why, reserved);
 }
-
-#ifdef LG_BONE_SYSTEM_COMPANION
-extern "C" __declspec(dllexport) int lifetimeguard_bonesystem_start(lua_State *state) {
-    lifetimeguard::bonesystem::start(
-        state, "reframework/autorun/WMPOptimizationPatches/BoneSystem/Bootstrap.lua", true);
-    return 0;
-}
-#endif

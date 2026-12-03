@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include "NativeImageSearch.h"
 
 namespace dstorage_guard {
 
@@ -63,6 +64,49 @@ inline bool cleanup_read(const void *p, void *out, std::size_t size) {
     return p && ReadProcessMemory(GetCurrentProcess(), p, out, size, &read) && read == size;
 }
 
+// Only RIP-relative operands move freely. Close, Release, tree-erase and the
+// matching AddRef/Release on the insertion path all remain part of the proof.
+inline std::uintptr_t discover_cleanup_caller(const void* base) {
+    using Code = NativeCodePattern;
+    const NativeImageSearch image(base);
+    const Code before_close("4885c07442488d0d????????ff15????????488b064885c0741a488b0d????????488b510880"
+                     "7a19004889ce7420807e19007438488d0d????????4883c4205e48ff25????????904883c420"
+                     "5ec3");
+    const Code close_release("4889ce4c8d421048394220480f43f24c0f43c2498b10807a190074e7ebc2483b462072c24839"
+                     "ce74bd488b4e28488b01ff5018488b4e28488b01ff5010488d0d????????4889f2e8????????"
+                     "eb98");
+    const Code cache_insert("48890e488d0d????????488d7c24304889fa4989f0e8????????488b3f488b4f28488b742428"
+                     "4839f174264885f6740d488b064889f1ff5008488b4f28488977284885c97406488b01ff5010"
+                     "488b4c24284885c9740f48c744242800000000488b01ff501040b701e9????????");
+    const Code erase_tree("56574883ec28488b421080781900750e4889c6488b008078190074f4eb164889d0"
+                         "488b7008807e19007509483b46104889f074ede8????????");
+    const Code release_node("4889c7488b48284885c9740e48c7472800000000488b01ff50104889f9e8????????"
+                            "4889f04883c4285f5ec3");
+    const Code dead_register_read("66230d????????");
+    const Code unrelated_counter("488d0d????????668101????");
+    const auto cleanup = image.unique(close_release,[&](auto at) {
+        if (at <= before_close.size() || !image.matches(at-before_close.size(),before_close)) return false;
+        const auto head=image.relative(at+64);
+        if (!image.in_section(head,IMAGE_SCN_MEM_WRITE)) return false;
+        const auto thunk=image.relative(at+72);
+        if (!thunk || !image.matches(thunk,Code("e9????????"))) return false;
+        const auto eraser=image.relative(thunk+1);
+        if (!eraser || !image.matches(eraser,erase_tree) ||
+            !image.in_section(image.relative(eraser+0x35),IMAGE_SCN_MEM_EXECUTE)) return false;
+        auto tail=eraser+erase_tree.size();
+        if (image.matches(tail,dead_register_read)) tail+=dead_register_read.size();
+        else if (image.matches(tail,unrelated_counter)) {
+            const auto counter=image.relative(tail+3);
+            if (!image.in_section(counter,IMAGE_SCN_MEM_WRITE) || counter==head) return false;
+            tail+=unrelated_counter.size();
+        }
+        if (!image.matches(tail,release_node) ||
+            !image.in_section(image.relative(tail+30),IMAGE_SCN_MEM_EXECUTE)) return false;
+        return image.unique(cache_insert,[&](auto insert) { return image.relative(insert+6)==head; })!=0;
+    });
+    return cleanup ? cleanup+51 : 0;
+}
+
 // Zero requires one complete ownership profile. 2 is unknown, 3 is ambiguous;
 // 10..14 identify the first bad block of the closest nonmatching profile.
 inline std::uint32_t validate_cleanup_image(const void *image,
@@ -114,12 +158,9 @@ inline std::uint32_t validate_cleanup_image(const void *image,
             best_failure = failure ? failure : 2;
         }
     }
-    if (!profile) {
-        return best_failure;
-    }
-    if (close_return_rva) {
-        *close_return_rva = profile->close_return_rva;
-    }
+    const auto discovered = profile ? profile->close_return_rva : discover_cleanup_caller(image);
+    if (!discovered) return best_failure;
+    if (close_return_rva) *close_return_rva=discovered;
     return 0;
 }
 

@@ -12,13 +12,10 @@
 
 LifetimeGuard 会保护正在使用的文件，在符合条件时重新读取失败贴图，并修正一些已确认的贴图清理引用问题，可以极大减少出现卡加载的情况。
 
-检测到兼容的 BoneSystem 时，LifetimeGuard 还会省去配置加载时多余的目录扫描，明显缓解大集会所人多或有玩家中途加入任务时的瞬时卡顿。
-
 ## 前置要求
 
 - 荒野自带的**原版 DirectStorage 1.2.3 x64**，文件版本 `1.2.2407.1501`。
 - **REFramework**。过早版本的 REFramework 可能不支持。
-- (可优化性能) **BoneSystem**。如果安装了 BoneSystem，本 Mod 可以解决一个 BoneSystem 造成的瞬时卡顿，人多的大集会所和任务中其他玩家加入时较为常见。未安装 BoneSystem 不受影响。
 
 ## 安装与使用
 
@@ -29,13 +26,14 @@ LifetimeGuard 会保护正在使用的文件，在符合条件时重新读取失
 
 ## 注意事项
 
-- LifetimeGuard 用于保护特定版本的 DirectStorage 与 REFramework 加载 loose files 的机制，这两项前置版本变更可能导致本 Mod 失效，具体以 REFramework 中 LifetimeGuard 的状态为准。
+- 每次启动检测 DirectStorage 文件接口、游戏的贴图调用关系和所需 REFramework API。检测不到某项保护所需的机制时，该项在菜单中显示具体状态。
 
 ## 更新日志
 
 ### 1.0.0
 
-- 添加了一个 BoneSystem 的优化补丁，可以明显缓解因为 BoneSystem 造成的瞬时卡顿。未安装 BoneSystem 不受影响。
+- 恢复本次游戏更新后的贴图收尾、失败重读及松散贴图清理保护。
+- 启动时识别实际的贴图类型、队列和引用归属。代码迁移到新的地址时会重新定位。前置能力及每项保护状态在菜单中显示。
 
 ### 0.6.2
 

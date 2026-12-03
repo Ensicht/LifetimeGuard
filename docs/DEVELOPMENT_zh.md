@@ -2,36 +2,9 @@
 
 ## LifetimeGuard 1.0.0
 
-同一份带注释的 `src/` 编译为独立版 `DStorageFileLifetimeGuard.dll` 及 WMP 版
-`WMPLifetimeGuard.dll`。基础保护仍由 `runtime/` 实现，统计结构保留 ABI 9。
-`WmpProvider.cpp` 提供 WMP 的启动、关闭、状态回读及独立版优先规则，并使用自己的诊断目录。
+当前稳定版的独立安装包只包含文件及贴图保护。统计结构保留 ABI 9。WMP 可读取同一诊断接口。
 
-```mermaid
-flowchart LR
-    A["独立 LifetimeGuard"] --> B["独立启动桥"]
-    C["WMP 与优化兼容包"] --> D["已有 WMP 骨架桥"]
-    E["仅安装 WMP 优化兼容包"] --> F["随包 LifetimeGuard 启动桥"]
-    B --> G["BoneSystem 私有 Lua 状态"]
-    D --> G
-    F --> G
-    G --> H["验证并应用共享的 Lookup.lua"]
-```
-
-- **BoneSystem 探测**由 `src/BoneSystem/Bridge.cpp` 负责。独立版在 REFramework autorun 时做一次
-  模块探测。BoneSystem 缺席时立即返回，查询优化不注册回调、启动定时器或读取磁盘。
-- **接入兼容性**目前以作者版 26.2.10.2 的已验证 DLL、私有 Lua 布局及 `load_data` 指纹为准。
-  校验失败保留原查询路径，LifetimeGuard 基础保护照常。将来可接入 BoneSystem 提供的稳定扩展接口。
-- **工作归属**由启动路径确定。有 WMP 时用现有骨架桥和 `wmp.bonesystem.provider.v1`，并由 WMP
-  控制随包优化。独立版或旧独立 BoneSystem 优化入口在场时，WMP 让出优化的所有权。独立版的
-  本次就绪状态由 `LifetimeGuard/BoneSystem.json` 记录。
-- **查找和恢复**由 `Lookup.lua` 负责。它只接管匹配的查询函数，保留原始 Lua 单元和其他 upvalue。
-  启动安装失败先写出失败回执，再把错误交给原生桥。原生就绪日志只在安装成功后输出。
-
-从 1.0.0 起在 GitHub `main` 维护完整注释，发布一个内含许可证的独立安装 ZIP。
-WMP 优化兼容包独立构建和发布，继续保留作者版 Mod 的路径和现有 WMP 捆绑身份。
-公开安装包的 `README.md` 使用作者确认后的源文件字节。
-
-接下来的 0.6.x 发行记录供历史对照。当前构建与验收见第 7、8 节。
+启动时先验证原生贴图的析构归属，再验证就绪、队列、终结回调和管理器的关系。松散贴图清理校对相同缓存中的 Close、两次释放及插入端引用。地址由当前调用关系解析。已证实的老布局保留快速验证入口。匹配不到其中某一项时，其余保护仍可工作。
 
 ## 0.6. README 前置说明同步（2026-10-28）
 

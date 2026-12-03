@@ -20,8 +20,24 @@ synthetic_texture_finalizer:
 
     .p2align 4
     .globl synthetic_resource_parser
+    .seh_proc synthetic_resource_parser
 synthetic_resource_parser:
+    sub $0x28, %rsp
+    .seh_stackalloc 0x28
+    .seh_endprologue
+    add $0x28, %rsp
     ret
+    .seh_endproc
+
+    .p2align 4
+    .globl synthetic_texture_destroy
+synthetic_texture_destroy:
+    # Not executed. Witness the same destructor-to-table relation as the game.
+    .byte 0x56,0x57,0x48,0x83,0xec,0x28,0x89,0xd7,0x48,0x89,0xce,0xe8,0x20,0x00,0x00,0x00
+    .fill 0x39-(.-synthetic_texture_destroy),1,0x90
+    lea synthetic_texture_vtable(%rip), %rax
+    mov %rax, (%rcx)
+    int3
 
     .p2align 4
     .globl synthetic_ready_getter

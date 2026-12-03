@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <cstdint>
 #include <cstring>
+#include "NativeImageSearch.h"
 
 namespace dstorage_guard {
 struct NativeTextureProfile {
@@ -137,6 +138,77 @@ inline bool validate_native_texture_profile(const void *image, std::size_t image
     return true;
 }
 
+struct TextureOwner {
+    std::uintptr_t vtable{}, destroy{}, parse{}, ready{}, finalize{}, binding{};
+};
+
+inline constexpr const char* texture_destroy_code = "56574883ec2889d74889cee820000000";
+inline constexpr const char* texture_finalize_code = "41565657534883ec284889ce488b05????????488b7818488b51704889f9";
+
+// The destructor must explicitly bind this table. A derived table that happens
+// to share ready/finalize is insufficient to publish an owning texture hook.
+inline TextureOwner discover_texture_owner(const NativeImageSearch& image,
+                                            std::uintptr_t expected_finalizer=0) {
+    TextureOwner result;
+    const NativeCodePattern binding("488d05????????488901");
+    const NativeCodePattern ready("8a4138c3"), finalizer(texture_finalize_code);
+    const auto hit=image.unique(NativeCodePattern(texture_destroy_code),[&](auto destroy) {
+        const auto at=destroy+0x39;
+        if (!image.matches(at,binding)) return false;
+        const auto table=image.relative(at+3);
+        std::uintptr_t methods[12]{};
+        if (!image.read(table,methods,sizeof(methods)) ||
+            methods[6]!=image.base()+destroy) return false;
+        for (const unsigned i : {9u,10u,11u}) {
+            if (methods[i]<image.base() || !image.in_section(methods[i]-image.base(),IMAGE_SCN_MEM_EXECUTE))
+                return false;
+        }
+        if (!image.function_entry(methods[9]-image.base())) return false;
+        const auto finish=methods[11]-image.base();
+        if ((expected_finalizer && finish!=expected_finalizer) ||
+            !image.matches(methods[10]-image.base(),ready) || !image.matches(finish,finalizer)) return false;
+        result={table,destroy,methods[9]-image.base(),methods[10]-image.base(),finish,at};
+        return true;
+    });
+    return hit ? result : TextureOwner{};
+}
+
+inline bool discover_texture_retry(const void* base, NativeTextureProfile& profile) {
+    const NativeImageSearch image(base);
+    const auto owner=discover_texture_owner(image);
+    if (!owner.vtable) return false;
+    const auto release=image.unique(NativeCodePattern("4157415641554154565755534883ec48"),
+        [&](auto at) { return image.matches(at+0x2d,NativeCodePattern("f0ff4a28")); });
+    const auto queue=image.unique(NativeCodePattern("415741565657534883ec304889d74889ce"),
+        [&](auto at) {
+            const NativeCodePattern increment("f0ff86ac0e0000");
+            return image.matches(at+0x5a,increment) && image.matches(at+0x215,increment);
+        });
+    if (!release || !queue) return false;
+    const NativeCodePattern decrement("f0ff8ec00e0000");
+    const NativeCodePattern call("488b0d??????????????e8????????");
+    const auto terminal_manager=[&](std::uintptr_t at) {
+        return at>10 && image.matches(at-10,call) && image.relative(at+1)==release
+            ? image.relative(at-7) : std::uintptr_t{};
+    };
+    const auto clear_a=image.unique(NativeCodePattern("48c7455000000000"),[&](auto at) {
+        const auto manager=terminal_manager(at+0x30);
+        return at>0xe9 && manager && terminal_manager(at-0xe9)==manager && image.matches(at+0x1f,decrement);
+    });
+    if (!clear_a) return false;
+    const auto manager=terminal_manager(clear_a+0x30);
+    if (!image.in_section(manager,IMAGE_SCN_MEM_WRITE)) return false;
+    const auto clear_b=image.unique(NativeCodePattern("49c744245000000000"),[&](auto at) {
+        return at>0x181 && terminal_manager(at+0x3a)==manager &&
+            terminal_manager(at-0x181)==manager && image.matches(at+0x29,decrement);
+    });
+    if (!clear_b) return false;
+    profile={release,queue,owner.destroy,owner.ready,owner.vtable,owner.parse,owner.finalize,manager,
+        {clear_a,clear_b},{clear_a+0x1f,clear_b+0x29},{queue+0x5a,queue+0x215},release+0x2d,
+        {clear_a+0x30,clear_b+0x3a,clear_b-0x181,clear_a-0xe9},owner.binding};
+    return validate_native_texture_profile(base,image.size(),profile);
+}
+
 inline const NativeTextureProfile *find_native_texture_profile(const void *image) {
     IMAGE_DOS_HEADER dos{};
     IMAGE_NT_HEADERS64 nt{};
@@ -156,6 +228,8 @@ inline const NativeTextureProfile *find_native_texture_profile(const void *image
             found = &profile;
         }
     }
-    return found;
+    if (found) return found;
+    thread_local NativeTextureProfile relocated;
+    return discover_texture_retry(image,relocated) ? &relocated : nullptr;
 }
 } // namespace dstorage_guard

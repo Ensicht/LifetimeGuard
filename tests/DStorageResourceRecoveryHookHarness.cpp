@@ -13,11 +13,24 @@
 extern "C" bool synthetic_task_ready(void* task);
 extern "C" void synthetic_texture_finalizer();
 extern "C" void synthetic_resource_parser();
+extern "C" void synthetic_texture_destroy();
 extern "C" bool synthetic_ready_getter(void* resource);
 extern "C" void synthetic_task_submit_anchor();
 extern "C" void synthetic_worker_anchor();
 extern "C" bool synthetic_task_dispatch(void* task);
 extern "C" unsigned synthetic_submit_caller();
+
+
+extern "C" {
+alignas(16) void* synthetic_texture_vtable[12] = {
+    nullptr, nullptr, nullptr, nullptr,
+    nullptr, nullptr, reinterpret_cast<void*>(&synthetic_texture_destroy), nullptr,
+    nullptr,
+    reinterpret_cast<void*>(&synthetic_resource_parser),
+    reinterpret_cast<void*>(&synthetic_ready_getter),
+    reinterpret_cast<void*>(&synthetic_texture_finalizer),
+};
+}
 
 namespace {
 
@@ -61,15 +74,6 @@ using InitializeFn = bool (*)(const void*);
 using SetLoadingStateFn = bool (*)(bool);
 
 constexpr std::uint64_t k_benchmark_iterations = 2000000;
-
-alignas(16) void* synthetic_texture_vtable[12] = {
-    nullptr, nullptr, nullptr, nullptr,
-    nullptr, nullptr, nullptr, nullptr,
-    nullptr,
-    reinterpret_cast<void*>(&synthetic_resource_parser),
-    reinterpret_cast<void*>(&synthetic_ready_getter),
-    reinterpret_cast<void*>(&synthetic_texture_finalizer),
-};
 
 struct CaseOptions {
     const char* name{};

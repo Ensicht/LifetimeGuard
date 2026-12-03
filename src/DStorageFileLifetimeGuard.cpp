@@ -19,10 +19,6 @@
 #include "GuardFailurePolicy.h"
 #include "LooseTextureCleanup.h"
 
-#ifdef LG_BONE_SYSTEM_COMPANION
-#include "BoneSystem/Bridge.h"
-#endif
-
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -62,12 +58,4 @@ namespace {
 #undef reframework_plugin_initialize
 #undef reframework_plugin_required_version
 #undef DllMain
-#endif
-
-#if defined(LG_BONE_SYSTEM_COMPANION) && !defined(LG_WMP_PROVIDER)
-extern "C" __declspec(dllexport) int lifetimeguard_bonesystem_start(lua_State *state) {
-    lifetimeguard::bonesystem::start(
-        state, "reframework/autorun/LifetimeGuard/BoneSystem/Bootstrap.lua", false);
-    return 0;
-}
 #endif

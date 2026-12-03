@@ -57,7 +57,7 @@ bool masked_match(
 
 std::size_t count_executable_pattern(
     const ImageView& image, const std::uint8_t* pattern,
-    const char* mask, std::size_t pattern_size) {
+    const char* mask, std::size_t pattern_size, std::uint32_t& matched_rva) {
     std::size_t count{};
     for (unsigned section_index = 0;
          section_index < image.nt->FileHeader.NumberOfSections;
@@ -70,8 +70,10 @@ std::size_t count_executable_pattern(
         const auto* start = image.bytes + section.PointerToRawData;
         for (std::size_t offset = 0;
              offset + pattern_size <= section.SizeOfRawData; ++offset) {
-            count += masked_match(
-                start + offset, pattern, mask, pattern_size);
+            if (masked_match(start+offset,pattern,mask,pattern_size)) {
+                matched_rva=section.VirtualAddress+static_cast<std::uint32_t>(offset);
+                ++count;
+            }
         }
     }
     return count;
@@ -161,51 +163,17 @@ int wmain(int argc, wchar_t** argv) {
     static_assert(sizeof(finalizer_pattern) + 1 == sizeof(finalizer_mask));
     static_assert(sizeof(worker_pattern) + 1 == sizeof(worker_mask));
 
-    // 此离线审查覆盖两份已确认的布局；生产入口另外执行完整结构授权。
-    const bool current = nt->OptionalHeader.SizeOfImage == 0x20DDA000;
-    const auto ready_rva = current ? 0xA4A65D0U : 0xA4A6810U;
-    const auto finalizer_rva = current ? 0xAA395E0U : 0xAA38790U;
-    const auto worker_rva = current ? 0xA4A783CU : 0xA4A7A7CU;
-    const auto texture_vtable_rva = current ? 0xE07BD40U : 0xE05AB80U;
-    const auto texture_ready_rva = current ? 0x12C4B0U : 0x12C3A0U;
-    const auto task_table_rva = current ? 0xDFD32B0U : dstorage_guard::task_vtable_rva;
-    const auto submit_rva = current ? 0xA6DA0U : dstorage_guard::task_submit_rva;
-    const auto* ready = rva_to_pointer(image, ready_rva, sizeof(ready_pattern));
-    const auto* finalizer = rva_to_pointer(
-        image, finalizer_rva, sizeof(finalizer_pattern));
-    const auto* worker = rva_to_pointer(
-        image, worker_rva, sizeof(worker_pattern));
-    const auto* vtable = rva_to_pointer(image, texture_vtable_rva, 0x60);
-    const auto ready_count = count_executable_pattern(
-        image, ready_pattern, ready_mask, sizeof(ready_pattern));
-    const auto finalizer_count = count_executable_pattern(
-        image, finalizer_pattern, finalizer_mask,
-        sizeof(finalizer_pattern));
-    const auto worker_count = count_executable_pattern(
-        image, worker_pattern, worker_mask, sizeof(worker_pattern));
-    const auto preferred_ready_ok = ready != nullptr && masked_match(
-        ready, ready_pattern, ready_mask, sizeof(ready_pattern));
-    const auto preferred_finalizer_ok = finalizer != nullptr && masked_match(
-        finalizer, finalizer_pattern, finalizer_mask,
-        sizeof(finalizer_pattern));
-    const auto preferred_worker_ok = worker != nullptr && masked_match(
-        worker, worker_pattern, worker_mask, sizeof(worker_pattern));
-    std::uint64_t vtable_finalizer{};
-    std::uint64_t vtable_ready{};
-    if (vtable != nullptr) {
-        std::memcpy(&vtable_ready, vtable + 0x50, sizeof(vtable_ready));
-        std::memcpy(&vtable_finalizer, vtable + 0x58, sizeof(vtable_finalizer));
-    }
-    const auto expected_base = nt->OptionalHeader.ImageBase;
-    const auto vtable_ok = vtable_ready == expected_base + texture_ready_rva &&
-        vtable_finalizer == expected_base + finalizer_rva;
-    const auto* task_vtable = rva_to_pointer(image, task_table_rva, 13 * sizeof(void*));
-    const auto* submit = rva_to_pointer(image, submit_rva, sizeof(dstorage_guard::task_submit_signature));
-    std::uint64_t task_ready{}, task_submit{};
-    if (task_vtable) {
-        std::memcpy(&task_ready, task_vtable + 0x38, sizeof(task_ready));
-        std::memcpy(&task_submit, task_vtable + 0x40, sizeof(task_submit));
-    }
+    std::uint32_t ready_rva{}, finalizer_rva{}, worker_rva{}, submit_rva{};
+    const auto ready_count=count_executable_pattern(image,ready_pattern,ready_mask,sizeof(ready_pattern),ready_rva);
+    const auto finalizer_count=count_executable_pattern(image,finalizer_pattern,finalizer_mask,sizeof(finalizer_pattern),finalizer_rva);
+    const auto worker_count=count_executable_pattern(image,worker_pattern,worker_mask,sizeof(worker_pattern),worker_rva);
+    using namespace dstorage_guard;
+    char submit_mask[sizeof(task_submit_signature)+1]{};
+    std::memset(submit_mask,'x',sizeof(task_submit_signature));
+    const auto submit_count=count_executable_pattern(image,task_submit_signature,submit_mask,
+                                                      sizeof(task_submit_signature),submit_rva);
+    const auto expected_base=nt->OptionalHeader.ImageBase;
+    std::size_t owner_tables{};
     std::size_t task_tables{};
     std::size_t ready_data_references{}, near_calls_or_jumps{};
     for (unsigned s = 0; s < nt->FileHeader.NumberOfSections; ++s) {
@@ -233,25 +201,28 @@ int wmain(int argc, wchar_t** argv) {
             std::memcpy(&candidate_submit, start + offset + 0x40, sizeof(candidate_submit));
             task_tables += candidate_ready == expected_base + ready_rva &&
                 candidate_submit == expected_base + submit_rva;
+            if (offset+96>section.SizeOfRawData) continue;
+            std::uint64_t fields[12]{};
+            std::memcpy(fields,start+offset,sizeof(fields));
+            if (fields[11]!=expected_base+finalizer_rva || fields[10]<expected_base ||
+                fields[6]<expected_base) continue;
+            const auto owner=static_cast<std::uint32_t>(fields[6]-expected_base);
+            const auto* bind=rva_to_pointer(image,owner+0x39,10);
+            const auto* ready_code=rva_to_pointer(image,static_cast<std::uint32_t>(fields[10]-expected_base),4);
+            if (!bind || !ready_code || std::memcmp(bind,"\x48\x8d\x05",3) ||
+                std::memcmp(bind+7,"\x48\x89\x01",3) || std::memcmp(ready_code,"\x8a\x41\x38\xc3",4)) continue;
+            std::int32_t displacement{};
+            std::memcpy(&displacement,bind+3,4);
+            const auto bound=static_cast<std::int64_t>(owner)+0x40+displacement;
+            if (bound==static_cast<std::int64_t>(section.VirtualAddress+offset)) ++owner_tables;
         }
     }
-    const bool task_ok = task_ready == expected_base + ready_rva &&
-        task_submit == expected_base + submit_rva && task_tables == 1 &&
-        submit && std::memcmp(submit, dstorage_guard::task_submit_signature, sizeof(dstorage_guard::task_submit_signature)) == 0;
-    std::printf("task_vtable_unique=%zu task_slot_38_ready=%d task_slot_40_submit=%d worker_virtual_call=%d fallback_static_gate=%s\n",
-        task_tables, task_ready == expected_base + ready_rva, task_submit == expected_base + submit_rva,
-        preferred_worker_ok, task_ok ? "PASS" : "FAIL");
-    std::printf("ready_aligned_data_references=%zu ready_E8_E9_candidates=%zu\n", ready_data_references, near_calls_or_jumps);
-    const auto passed = task_ok && ready_data_references == 1 && near_calls_or_jumps == 0 && preferred_ready_ok && preferred_finalizer_ok &&
-        preferred_worker_ok && ready_count == 1 &&
-        finalizer_count == 1 && worker_count == 1 && vtable_ok;
-    std::printf(
-        "resource_signature_verifier=%s ready_count=%zu finalizer_count=%zu "
-        "worker_count=%zu preferred_ready=%d preferred_finalizer=%d "
-        "preferred_worker=%d vtable=%d\n",
-        passed ? "PASS" : "FAIL", ready_count, finalizer_count, worker_count,
-        preferred_ready_ok, preferred_finalizer_ok, preferred_worker_ok,
-        vtable_ok);
+    const bool passed=task_tables==1 && owner_tables==1 && ready_data_references==1 &&
+        near_calls_or_jumps==0 && ready_count==1 && finalizer_count==1 && worker_count==1 && submit_count==1;
+    std::printf("resource_signature_verifier=%s ready=%x finalizer=%x worker=%x submit=%x "
+                "task_table_count=%zu texture_owner_count=%zu ready_references=%zu direct_ready_calls=%zu\n",
+                passed ? "PASS" : "FAIL",ready_rva,finalizer_rva,worker_rva,submit_rva,task_tables,
+                owner_tables,ready_data_references,near_calls_or_jumps);
     UnmapViewOfFile(bytes);
     return passed ? 0 : 8;
 }

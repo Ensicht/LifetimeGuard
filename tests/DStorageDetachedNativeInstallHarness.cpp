@@ -144,7 +144,9 @@ void profile_test(HMODULE dll, const char* path) {
         DWORD previous{}, ignored{};
         check(VirtualProtect(image + offset, 1, PAGE_WRITECOPY, &previous), "private profile fault page");
         image[offset] ^= 1U;
-        check(!validate(image), "actual DLL rejects modified native code or foreign vtable entry");
+        const bool rejected=!validate(image);
+        if (!rejected) std::printf("accepted_profile_fault=%llx\n",static_cast<unsigned long long>(offset));
+        check(rejected, "actual DLL rejects modified native code or foreign vtable entry");
         image[offset] ^= 1U;
         check(VirtualProtect(image + offset, 1, previous, &ignored), "restore image page");
         check(validate(image), "profile returns to valid after private fault removed");

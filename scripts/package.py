@@ -42,30 +42,6 @@ def source_files(directory):
             if path.is_file() and path.suffix in extensions}
 
 
-def bonesystem_files(root, version, *, wmp=False):
-    source = root / "src/BoneSystem"
-    bundle = "WMPOptimizationPatches" if wmp else "LifetimeGuard"
-    entry = f"reframework/autorun/{bundle}"
-    target = entry + "/BoneSystem/"
-    profile = {
-        "key": "__WMPOptimizationPackLookup" if wmp else "__BoneSystemLookupFix",
-        "report_path": "WMPOptimizationPatches/BoneSystem.json" if wmp else "LifetimeGuard/BoneSystem.json",
-        "lookup_path": target + "Lookup.lua",
-        "version": version,
-    }
-    options = "".join(f"    {name} = {json.dumps(value)},\n" for name, value in profile.items())
-    bootstrap = (source / "Bootstrap.lua").read_text("utf-8")
-    return {
-        target + "Bootstrap.lua": (
-            "local install = (function()\n" + bootstrap + "end)()\n"
-            "install(..., {\n" + options + "})\n"
-        ).encode("utf-8"),
-        target + "Lookup.lua": (source / "Lookup.lua").read_bytes(),
-        (target + "Provider.lua" if wmp else entry + ".lua"):
-            (source / ("WmpProvider.lua" if wmp else "Autorun.lua")).read_bytes(),
-    }
-
-
 def installer_files(root, dll, version):
     info = (f"name=LifetimeGuard v{version}\r\nversion={version}\r\nauthor=Laz\r\n"
             "description=File and texture lifetime protection\r\ncategory=Gameplay\r\n"
@@ -75,7 +51,6 @@ def installer_files(root, dll, version):
         "README.md": (root / "README.md").read_bytes(),
         "modinfo.ini": info,
         "LICENSE": (root / "LICENSE").read_bytes(),
-        **bonesystem_files(root, version),
     }
     for path in sorted((root / "licenses").iterdir()):
         if path.is_file():

@@ -259,34 +259,9 @@ void *find_texture_vtable(HMODULE module, void *texture_finalizer, std::uintptr_
                    : nullptr;
     }
 
-    auto *sections = IMAGE_FIRST_SECTION(nt);
-    void *found{};
-    for (unsigned section_index = 0; section_index < nt->FileHeader.NumberOfSections;
-         ++section_index) {
-        const auto &section = sections[section_index];
-        if ((section.Characteristics & IMAGE_SCN_MEM_READ) == 0 ||
-            (section.Characteristics & IMAGE_SCN_MEM_EXECUTE) != 0) {
-            continue;
-        }
-        const auto section_size = static_cast<std::size_t>(
-            section.Misc.VirtualSize != 0 ? section.Misc.VirtualSize : section.SizeOfRawData);
-        if (section_size < 0x68) {
-            continue;
-        }
-        auto *start = base + section.VirtualAddress;
-        for (std::size_t offset = 0; offset + 0x68 <= section_size; offset += alignof(void *)) {
-            auto *candidate = start + offset;
-            if (*reinterpret_cast<void **>(candidate + 0x58) != texture_finalizer) {
-                continue;
-            }
-            if (!validate_texture_vtable(candidate, texture_finalizer)) {
-                continue;
-            }
-            if (found != nullptr) {
-                return nullptr;
-            }
-            found = candidate;
-        }
-    }
-    return found;
+    const dstorage_guard::NativeImageSearch view(module);
+    const auto owner = dstorage_guard::discover_texture_owner(view,
+        reinterpret_cast<std::uintptr_t>(texture_finalizer) - view.base());
+    // 同一个 finalizer 也可能由派生类型使用。没有真实所有者时单一引用仍不足以发布。
+    return owner.vtable ? base + owner.vtable : nullptr;
 }

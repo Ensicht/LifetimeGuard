@@ -1,0 +1,12 @@
+{
+  "version": "1.0.0",
+  "native_tests": 212,
+  "installed_game_protections": {
+    "file": true,
+    "completion": true,
+    "retry": true,
+    "loose_texture_cleanup": true
+  },
+  "archive_sha256": "5fb33e86f00923144734fb5384b07609f3052b1404c3e20784a30a81b43f07b1",
+  "game_program_version_gate": false
+}
