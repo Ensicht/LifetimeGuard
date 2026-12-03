@@ -1,4 +1,4 @@
-"""Build the single installable ZIP from a tested local build."""
+"""Build the licensed release from a tested local build."""
 from package import main
 
 

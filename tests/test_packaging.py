@@ -1,7 +1,6 @@
 """Exercise installable ZIP identity, ownership and source receipts."""
 import json
 from pathlib import Path
-import shutil
 import sys
 import tempfile
 import unittest
@@ -9,7 +8,8 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from package import DLL_NAME, WMP_DLL_NAME, bonesystem_files, installer_files, pack, sha, verified_build
+from package import (DLL_NAME, LICENSE_NAMES, WMP_DLL_NAME, installer_files,
+                     pack, release_folder, sha, verified_build)
 
 
 class PackagingTests(unittest.TestCase):
@@ -20,7 +20,8 @@ class PackagingTests(unittest.TestCase):
         self.build = self.root / "out"
         self.build.mkdir()
         self.source = self.root / "src"
-        shutil.copytree(ROOT / "src/BoneSystem", self.source / "BoneSystem")
+        self.source.mkdir()
+        (self.source / "GuardBuild.h").write_bytes(b"#define LG_BUILD_TEXT \"1.0.0\"\n")
         self.dll = b"standalone fixture"
         self.wmp = b"WMP fixture"
         (self.build / DLL_NAME).write_bytes(self.dll)
@@ -40,10 +41,11 @@ class PackagingTests(unittest.TestCase):
         }
         self.save_receipt()
         for name in ("README.md", "LICENSE"):
-            (self.root / name).write_bytes(("BoneSystem mention in " + name).encode())
+            (self.root / name).write_bytes((name + " fixture").encode())
         licenses = self.root / "licenses"
         licenses.mkdir()
-        (licenses / "REFramework.txt").write_bytes(b"license fixture")
+        for name in LICENSE_NAMES:
+            (licenses / name).write_bytes((name + " fixture").encode())
 
     def save_receipt(self):
         (self.build / "build.json").write_text(json.dumps(self.state), encoding="utf-8")
@@ -58,7 +60,7 @@ class PackagingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Dependency changed"):
             verified_build(self.root, self.build)
         dependency.write_bytes(b"dependency fixture")
-        (self.source / "BoneSystem/Lookup.lua").write_bytes(b"changed")
+        (self.source / "GuardBuild.h").write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "source changed"):
             verified_build(self.root, self.build)
 
@@ -78,12 +80,37 @@ class PackagingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "finish"):
             verified_build(self.root, self.build)
 
-    def test_two_variants_share_lookup_and_own_disjoint_paths(self):
-        independent = bonesystem_files(self.root, "1.0.0")
-        bundled = bonesystem_files(self.root, "1.0.0", wmp=True)
-        self.assertFalse({p.casefold() for p in independent} & {p.casefold() for p in bundled})
-        self.assertEqual(independent["reframework/autorun/LifetimeGuard/BoneSystem/Lookup.lua"],
-                         bundled["reframework/autorun/WMPOptimizationPatches/BoneSystem/Lookup.lua"])
+    def test_delivery_folder_and_github_asset(self):
+        name = "LifetimeGuard_v1.0.0"
+        dist = self.root / "dist"
+        release_folder(self.root, dist, self.dll, "1.0.0")
+        self.assertEqual(list(path.name for path in dist.iterdir()), [name])
+
+        record = release_folder(self.root, dist, self.dll, "1.0.0", github=True)
+        rebuilt = release_folder(self.root, self.root / "rebuild", self.dll, "1.0.0", github=True)
+        self.assertEqual(record, rebuilt)
+        folder = dist / name
+        zip_name = f"{name}.zip"
+        self.assertEqual({path.name for path in folder.iterdir()}, {zip_name, "LICENSE", "licenses"})
+        self.assertEqual({path.name for path in (folder / "licenses").iterdir()}, set(LICENSE_NAMES))
+
+        licenses = {"LICENSE", *(f"licenses/{file}" for file in LICENSE_NAMES)}
+        with ZipFile(dist / zip_name) as outer:
+            self.assertEqual(set(outer.namelist()), {f"{name}/{file}" for file in licenses | {zip_name}})
+            self.assertEqual(outer.read(f"{name}/{zip_name}"), (folder / zip_name).read_bytes())
+            for file in licenses:
+                self.assertEqual(outer.read(f"{name}/{file}"), (self.root / file).read_bytes())
+
+    def test_rebuild_keeps_unrecognized_files(self):
+        dist = self.root / "dist"
+        folder = dist / "LifetimeGuard_v1.0.0"
+        folder.mkdir(parents=True)
+        unrelated = folder / "my-notes.txt"
+        unrelated.write_bytes(b"keep")
+        with self.assertRaisesRegex(ValueError, "Unexpected entry"):
+            release_folder(self.root, dist, self.dll, "1.0.0")
+        self.assertEqual(unrelated.read_bytes(), b"keep")
+        self.assertEqual(list(folder.iterdir()), [unrelated])
 
     def test_installer_rebuild_and_user_owned_readme(self):
         files = installer_files(self.root, self.dll, "1.0.0")
@@ -92,9 +119,7 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(info["name"], "LifetimeGuard v1.0.0")
         self.assertEqual(info["version"], "1.0.0")
         self.assertEqual(info["NameAsBundle"], "DirectStorage File Lifetime Guard v0.1")
-        self.assertIn("licenses/REFramework.txt", files)
-        self.assertIn("reframework/plugins/" + DLL_NAME, files)
-        self.assertFalse(any("BoneSystemLookupFix" in path or "/data/" in path for path in files))
+        self.assertEqual(set(files), {"reframework/plugins/" + DLL_NAME, "README.md", "modinfo.ini"})
         a, b = self.root / "a.zip", self.root / "b.zip"
         first, second = pack(a, files), pack(b, dict(reversed(list(files.items()))))
         self.assertEqual(first["sha256"], second["sha256"])

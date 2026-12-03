@@ -294,13 +294,14 @@ Windows x64，Python 3.11+，llvm-mingw `20260616-ucrt-x86_64`，Clang 22.1.8。
 编译两个生产 DLL 只需这里的源码与固定的第三方头文件和 MinHook 源码。
 
 逐字节复现 1.0.0 时使用 Windows x64 CPython 3.14.6，压缩库版本为 `1.3.1.zlib-ng`。
-按下面的构建和打包命令生成安装 ZIP，SHA-256 为
-`dd5192c11c99bafc04a198cbfb82d6685b9d71a60261e39c87b74836e57ff051`。
+按下面的命令生成 `dist/LifetimeGuard_v1.0.0/`，内含安装 ZIP、`LICENSE` 和 `licenses/`。
 
 ```powershell
 python -B scripts/build.py --toolchain "C:/Tools/llvm-mingw/bin" --out out/release
 python -B scripts/package.py --build out/release
 ```
+
+为打包命令加 `--github` 可同时生成 `dist/LifetimeGuard_v1.0.0.zip`。这个外层 ZIP 包装完整发布文件夹，可用来逐字节核对 GitHub Release 附件。
 
 离线原生回归使用本机游戏的文件和 DirectStorage SDK。测试在独立进程运行，输出写入
 `out/`。两个 DLL 的源文件清单、依赖哈希及构建状态保存在 `build.json`。
@@ -311,19 +312,14 @@ python -B scripts/build.py --toolchain "C:/Tools/llvm-mingw/bin" --out out/verif
 python -B scripts/release.py --build out/verified
 ```
 
-`release.py` 校验编译回执、当前源码、依赖和离线测试状态，生成
-`dist/LifetimeGuard_v1.0.0.zip`。安装包包含一个 DLL、独立 autorun 与共享优化脚本、
-`modinfo.ini`、README 和许可证。WMP 的构建脚本从同一 `build.json` 读取 WMP DLL
-并组装 WMP 版包体。
+`release.py` 在生成同样的发布文件夹前，也校验编译回执中的离线测试状态。内层安装 ZIP 只包含一个 DLL、`modinfo.ini` 和 README。WMP 构建可继续从同一 `build.json` 读取所需 DLL。
 
 ## 8. 发行复核
 
 C++ 用仓库 `.clang-format` 和 Clang 22.1.8 检查自有文件。Lua 用 `luac -p` 检查源码
 与实际包体。Python 用语法检查及单元测试。第三方源码以清单哈希为准。
 
-在最终 `main` 提交上复现包体，核对两个干净输出目录里的 DLL 和独立 ZIP 的 SHA-256。
-确认包内 README 与该提交的文件一致，再建立对应的 `v1.0.0` 标签并上传独立安装 ZIP。
-回读标签和附件，核对其指向及字节。历史分支、标签和附件保留用于回滚。
+从发行标签源码重新构建，核对 DLL、内层安装 ZIP、外置许可和 GitHub 外层附件。下载后核对外层 ZIP 的文件夹名和文件哈希，并确认内层 README 来自同一标签。
 
 ## 9. 注释与后续修改规则
 
